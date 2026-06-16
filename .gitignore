@@ -12,3 +12,4 @@ api/logs/
 /node_modules/
 
 .env
+api/src/scripts/login.json

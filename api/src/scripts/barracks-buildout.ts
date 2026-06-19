@@ -72,6 +72,7 @@ interface ProvinceLayout {
   landscape: string;
   resourceType: string | null;
   regionId: string;
+  neighbors?: string[] | null;
 }
 
 interface ProvinceModel {
@@ -81,6 +82,7 @@ interface ProvinceModel {
   landscape: string;
   resourceType: string | null;
   regionId: string;
+  neighbors: string[];
   userId: string | null;
   buildingCap: number;
   buildings: ProvinceBuilding[];
@@ -111,6 +113,7 @@ interface PolygonEntry {
 }
 
 interface PlannedBuild {
+  type: 'BUILD';
   provinceId: string;
   regionId: string;
   landscape: string;
@@ -120,6 +123,24 @@ interface PlannedBuild {
   sequenceInProvince: number;
   buildingId: string;
   cost: number;
+}
+
+interface PlannedColonization {
+  type: 'COLONIZE';
+  provinceId: string;
+  regionId: string;
+  landscape: string;
+  resourceType: string | null;
+  cost: number;
+}
+
+type PlannedAction = PlannedBuild | PlannedColonization;
+
+interface BarracksPlanResult {
+  actions: PlannedAction[];
+  freeSlotsAtStart: number;
+  remainingBudget: number;
+  skippedUncolonizedNotAdjacent: ProvinceModel[];
 }
 
 const DEFAULT_API_URL = 'http://localhost:3000';
@@ -134,7 +155,8 @@ function printHelpAndExit(): never {
     'Usage: npm run buildout:barracks -- -- [options]',
     '',
     'Reads polygons.txt and login.json, finds matching provinces, and queues BARRACKS',
-    'builds until each matched owned land province reaches its building cap.',
+    'builds until each matched owned or uncolonized land province reaches its building cap.',
+    'Uncolonized provinces are queued as COLONIZE first, then BARRACKS, when adjacent to owned/planned land.',
     '',
     'Options:',
     '  --polygons <path>           polygons.txt path. Defaults to api/src/scripts/polygons.txt.',
@@ -456,6 +478,7 @@ function mergeProvinceData(states: ProvinceState[], layouts: ProvinceLayout[]): 
       landscape: layout.landscape,
       resourceType: layout.resourceType ?? null,
       regionId: layout.regionId,
+      neighbors: layout.neighbors ?? [],
       userId: state?.userId ?? null,
       buildingCap: Math.max(0, Number(state?.buildingCap ?? 0)),
       buildings: (state?.buildings ?? []).map((building) => ({ ...building })),
@@ -466,6 +489,7 @@ function mergeProvinceData(states: ProvinceState[], layouts: ProvinceLayout[]): 
 function cloneProvinces(provinces: ProvinceModel[]): ProvinceModel[] {
   return provinces.map((province) => ({
     ...province,
+    neighbors: [...province.neighbors],
     buildings: province.buildings.map((building) => ({ ...building })),
   }));
 }
@@ -515,6 +539,15 @@ function applyPendingActionsToProjection(
       const building = typeof buildingId === 'string' ? buildingsById.get(buildingId) : undefined;
       if (province && building) {
         province.buildings.push({ ...building, instanceId: `pending-build:${action.id}` });
+      }
+      continue;
+    }
+
+    if (action.actionType === 'COLONIZE') {
+      const provinceId = data.province_id ?? data.provinceId;
+      const province = typeof provinceId === 'string' ? projected.find((p) => p.id === provinceId) : undefined;
+      if (province && province.type?.toLowerCase() !== 'water' && province.userId === null) {
+        province.userId = action.userId;
       }
       continue;
     }
@@ -686,45 +719,138 @@ function describeProvince(province: ProvinceModel): string {
   return `${province.id} (region=${province.regionId}, ${province.landscape}${resource})`;
 }
 
+function isWaterProvince(province: ProvinceModel): boolean {
+  return province.type?.toLowerCase() === 'water';
+}
+
+function isPlannedBuild(action: PlannedAction): action is PlannedBuild {
+  return action.type === 'BUILD';
+}
+
+function isPlannedColonization(action: PlannedAction): action is PlannedColonization {
+  return action.type === 'COLONIZE';
+}
+
+function countFreeSlots(provinces: ProvinceModel[]): number {
+  return provinces.reduce(
+    (sum, province) => sum + Math.max(0, province.buildingCap - province.buildings.length),
+    0,
+  );
+}
+
+function hasOwnedNeighbor(province: ProvinceModel, ownedProvinceIds: Set<string>): boolean {
+  return province.neighbors.some((neighborId) => ownedProvinceIds.has(neighborId));
+}
+
 function buildBarracksPlan(params: {
   targetProvincesAfterPending: ProvinceModel[];
+  allProvincesAfterPending: ProvinceModel[];
   matchedLineByProvinceId: Map<string, number>;
   barracks: Building;
+  userId: string;
   actionLimit: number;
-}): PlannedBuild[] {
-  const plan: PlannedBuild[] = [];
+  budget: number;
+}): BarracksPlanResult {
+  const actions: PlannedAction[] = [];
+  const skippedUncolonizedNotAdjacent: ProvinceModel[] = [];
+  let remainingBudget = params.budget;
+  let remainingActions = params.actionLimit;
   const barracksCost = buildingCost(params.barracks);
-  const ordered = [...params.targetProvincesAfterPending].sort((a, b) => {
+  const targetProvinces = cloneProvinces(params.targetProvincesAfterPending);
+  const ownedProvinceIds = new Set(
+    params.allProvincesAfterPending
+      .filter((province) => province.userId === params.userId)
+      .map((province) => province.id),
+  );
+  const ordered = targetProvinces.sort((a, b) => {
     const lineA = params.matchedLineByProvinceId.get(a.id) ?? Number.MAX_SAFE_INTEGER;
     const lineB = params.matchedLineByProvinceId.get(b.id) ?? Number.MAX_SAFE_INTEGER;
     if (lineA !== lineB) return lineA - lineB;
     return a.id.localeCompare(b.id);
   });
+  const freeSlotsAtStart = countFreeSlots(ordered);
 
   for (const province of ordered) {
-    if (plan.length >= params.actionLimit) break;
+    if (remainingActions <= 0) break;
 
-    const freeSlots = Math.max(0, province.buildingCap - province.buildings.length);
-    for (let i = 0; i < freeSlots && plan.length < params.actionLimit; i++) {
-      plan.push({
+    if (province.userId === null) {
+      const freeSlots = Math.max(0, province.buildingCap - province.buildings.length);
+      if (freeSlots <= 0) continue;
+
+      if (!hasOwnedNeighbor(province, ownedProvinceIds)) {
+        skippedUncolonizedNotAdjacent.push(province);
+        continue;
+      }
+
+      if (remainingActions < 2 || remainingBudget < COLONIZE_COST + barracksCost) {
+        continue;
+      }
+
+      actions.push({
+        type: 'COLONIZE',
+        provinceId: province.id,
+        regionId: province.regionId,
+        landscape: province.landscape,
+        resourceType: province.resourceType,
+        cost: COLONIZE_COST,
+      });
+      remainingActions--;
+      remainingBudget -= COLONIZE_COST;
+      province.userId = params.userId;
+      ownedProvinceIds.add(province.id);
+    }
+
+    if (province.userId !== params.userId) continue;
+
+    let sequenceInProvince = 1;
+    while (
+      remainingActions > 0 &&
+      remainingBudget >= barracksCost &&
+      province.buildings.length < province.buildingCap
+    ) {
+      const projectedBuildingCountBefore = province.buildings.length;
+      actions.push({
+        type: 'BUILD',
         provinceId: province.id,
         regionId: province.regionId,
         landscape: province.landscape,
         resourceType: province.resourceType,
         buildingCap: province.buildingCap,
-        projectedBuildingCountBefore: province.buildings.length + i,
-        sequenceInProvince: i + 1,
+        projectedBuildingCountBefore,
+        sequenceInProvince,
         buildingId: params.barracks.id,
         cost: barracksCost,
       });
+      province.buildings.push({
+        ...params.barracks,
+        instanceId: `planned-build:${params.barracks.id}:${province.buildings.length + 1}`,
+      });
+      sequenceInProvince++;
+      remainingActions--;
+      remainingBudget -= barracksCost;
     }
   }
 
-  return plan;
+  return {
+    actions,
+    freeSlotsAtStart,
+    remainingBudget,
+    skippedUncolonizedNotAdjacent,
+  };
 }
 
-function sumCost(plan: PlannedBuild[]): number {
+function sumCost(plan: PlannedAction[]): number {
   return plan.reduce((sum, action) => sum + action.cost, 0);
+}
+
+function printColonizationPlan(plan: PlannedColonization[]): void {
+  for (const action of plan) {
+    const resource = action.resourceType ? `, resource=${action.resourceType}` : '';
+    console.log(
+      `  COLONIZE ${action.provinceId} (region=${action.regionId}, ${action.landscape}${resource}): ` +
+      `${action.cost}g`,
+    );
+  }
 }
 
 function printProvinceBuckets(plan: PlannedBuild[]): void {
@@ -747,19 +873,28 @@ function printProvinceBuckets(plan: PlannedBuild[]): void {
   }
 }
 
-async function queuePlannedBuild(client: ApiClient, action: PlannedBuild, userId: string): Promise<ActionQueueRow> {
-  const queued = await client.post<ActionQueueRow>('/actions', {
-    type: 'BUILD',
-    actionData: {
-      province_id: action.provinceId,
-      building_id: action.buildingId,
-    },
-  });
+async function queuePlannedAction(client: ApiClient, action: PlannedAction, userId: string): Promise<ActionQueueRow> {
+  const payload = action.type === 'COLONIZE'
+    ? {
+      type: 'COLONIZE',
+      actionData: {
+        province_id: action.provinceId,
+      },
+    }
+    : {
+      type: 'BUILD',
+      actionData: {
+        province_id: action.provinceId,
+        building_id: action.buildingId,
+      },
+    };
+
+  const queued = await client.post<ActionQueueRow>('/actions', payload);
 
   if (queued.userId !== userId) {
     throw new Error(`Server queued action ${queued.id} for unexpected user ${queued.userId}`);
   }
-  if (queued.actionType !== 'BUILD') {
+  if (queued.actionType !== action.type) {
     throw new Error(`Server queued unexpected action type ${queued.actionType} for action ${queued.id}`);
   }
 
@@ -811,25 +946,24 @@ async function main(): Promise<void> {
     .map((id) => provinceById.get(id))
     .filter((province): province is ProvinceModel => Boolean(province));
 
-  const skippedWater = matchedProvinces.filter((province) => province.type?.toLowerCase() === 'water');
-  const skippedNotOwned = matchedProvinces.filter(
-    (province) => province.type?.toLowerCase() !== 'water' && province.userId !== loggedInUser.id,
+  const skippedWater = matchedProvinces.filter(isWaterProvince);
+  const skippedOwnedByOther = matchedProvinces.filter(
+    (province) => !isWaterProvince(province) && province.userId !== null && province.userId !== loggedInUser.id,
   );
-  const eligibleBeforePending = matchedProvinces.filter(
-    (province) => province.type?.toLowerCase() !== 'water' && province.userId === loggedInUser.id,
+  const targetBeforePending = matchedProvinces.filter(
+    (province) => !isWaterProvince(province) && (province.userId === loggedInUser.id || province.userId === null),
   );
 
-  const provincesAfterPending = applyPendingActionsToProjection(
-    eligibleBeforePending,
+  const allProvincesAfterPending = applyPendingActionsToProjection(
+    provinces,
     pending,
     buildingsById,
     buildingsByType,
   );
-
-  const totalFreeSlotsAfterPending = provincesAfterPending.reduce(
-    (sum, province) => sum + Math.max(0, province.buildingCap - province.buildings.length),
-    0,
-  );
+  const provinceAfterPendingById = indexById(allProvincesAfterPending);
+  const targetProvincesAfterPending = targetBeforePending
+    .map((province) => provinceAfterPendingById.get(province.id))
+    .filter((province): province is ProvinceModel => Boolean(province));
 
   const pendingCost = options.ignorePendingCost
     ? { total: 0, warnings: [] }
@@ -841,26 +975,27 @@ async function main(): Promise<void> {
     ? Number.POSITIVE_INFINITY
     : Math.max(0, currentMoney + projectedIncome - pendingCost.total - options.reserveGold);
   const barracksCost = buildingCost(barracks);
-  const budgetActionLimit = options.ignoreBudget || barracksCost === 0
-    ? Number.MAX_SAFE_INTEGER
-    : Math.floor(usableBudget / barracksCost);
   const remainingQueueSlots = Math.max(0, MAX_PENDING_ACTIONS_PER_USER - pending.length);
   const actionLimit = Math.max(
     0,
     Math.min(
-      totalFreeSlotsAfterPending,
-      budgetActionLimit,
       remainingQueueSlots,
       options.maxActions ?? Number.MAX_SAFE_INTEGER,
     ),
   );
 
-  const plan = buildBarracksPlan({
-    targetProvincesAfterPending: provincesAfterPending,
+  const planResult = buildBarracksPlan({
+    targetProvincesAfterPending,
+    allProvincesAfterPending,
     matchedLineByProvinceId,
     barracks,
+    userId: loggedInUser.id,
     actionLimit,
+    budget: usableBudget,
   });
+  const plan = planResult.actions;
+  const plannedColonizations = plan.filter(isPlannedColonization);
+  const plannedBuilds = plan.filter(isPlannedBuild);
 
   console.log(`Authenticated as ${loggedInUser.login} (${loggedInUser.id})`);
   console.log(`API: ${options.apiUrl}`);
@@ -876,8 +1011,14 @@ async function main(): Promise<void> {
   if (skippedWater.length > 0) {
     console.log(`Skipped water provinces: ${skippedWater.map(describeProvince).join('; ')}`);
   }
-  if (skippedNotOwned.length > 0) {
-    console.log(`Skipped not-owned provinces: ${skippedNotOwned.map(describeProvince).join('; ')}`);
+  if (skippedOwnedByOther.length > 0) {
+    console.log(`Skipped provinces owned by other users: ${skippedOwnedByOther.map(describeProvince).join('; ')}`);
+  }
+  if (planResult.skippedUncolonizedNotAdjacent.length > 0) {
+    console.log(
+      `Skipped uncolonized provinces not adjacent to owned/planned land: ` +
+      planResult.skippedUncolonizedNotAdjacent.map(describeProvince).join('; '),
+    );
   }
   if (unmatched.length > 0) {
     console.log(`Unmatched polygon lines: ${unmatched.map((entry) => entry.line).join(', ')}`);
@@ -892,27 +1033,39 @@ async function main(): Promise<void> {
     `usableBudget=${Number.isFinite(usableBudget) ? usableBudget : 'ignored'}`,
   );
   console.log(
-    `Eligible provinces=${eligibleBeforePending.length}, free slots after pending=${totalFreeSlotsAfterPending}, ` +
+    `Target provinces=${targetProvincesAfterPending.length}, free slots after pending=${planResult.freeSlotsAtStart}, ` +
     `pending actions=${pending.length}/${MAX_PENDING_ACTIONS_PER_USER}, actionLimit=${actionLimit}`,
   );
-  console.log(`Plan: ${plan.length} BARRACKS build(s), cost=${sumCost(plan)}g`);
+  console.log(
+    `Plan: colonize=${plannedColonizations.length} (${sumCost(plannedColonizations)}g), ` +
+    `barracks=${plannedBuilds.length} (${sumCost(plannedBuilds)}g), ` +
+    `total=${sumCost(plan)}g, remainingBudget=${Number.isFinite(planResult.remainingBudget) ? planResult.remainingBudget : 'ignored'}`,
+  );
 
   if (plan.length === 0) {
     if (matchedProvinces.length === 0) {
       console.log('Nothing to queue: no province polygon matched polygons.txt.');
-    } else if (eligibleBeforePending.length === 0) {
-      console.log('Nothing to queue: no matched land province is owned by this user.');
+    } else if (targetBeforePending.length === 0) {
+      console.log('Nothing to queue: no matched land province is owned by this user or uncolonized.');
     } else if (remainingQueueSlots === 0) {
       console.log('Nothing to queue: action queue is full.');
-    } else if (!options.ignoreBudget && budgetActionLimit === 0 && totalFreeSlotsAfterPending > 0) {
+    } else if (!options.ignoreBudget && usableBudget < barracksCost && planResult.freeSlotsAtStart > 0) {
       console.log('Nothing to queue: usable budget is below one barracks cost.');
+    } else if (
+      planResult.skippedUncolonizedNotAdjacent.length > 0 &&
+      planResult.skippedUncolonizedNotAdjacent.length === targetProvincesAfterPending.length
+    ) {
+      console.log('Nothing to queue: matched uncolonized provinces are not adjacent to owned or planned land.');
     } else {
-      console.log('Nothing to queue: matched owned provinces are already at building cap after pending actions.');
+      console.log('Nothing to queue: matched target provinces are already at building cap or cannot fit the current budget/action limit.');
     }
     return;
   }
 
-  printProvinceBuckets(plan);
+  if (plannedColonizations.length > 0) {
+    printColonizationPlan(plannedColonizations);
+  }
+  printProvinceBuckets(plannedBuilds);
 
   if (options.dryRun) {
     console.log('Dry run: no actions queued.');
@@ -921,12 +1074,19 @@ async function main(): Promise<void> {
 
   let queuedCount = 0;
   for (const action of plan) {
-    const queued = await queuePlannedBuild(client, action, loggedInUser.id);
+    const queued = await queuePlannedAction(client, action, loggedInUser.id);
     queuedCount++;
-    console.log(
-      `Queued ${queued.actionType} ${queued.id}: BARRACKS in province ${action.provinceId} ` +
-      `(region=${action.regionId}, slot ${action.projectedBuildingCountBefore + 1}/${action.buildingCap})`,
-    );
+    if (action.type === 'COLONIZE') {
+      console.log(
+        `Queued ${queued.actionType} ${queued.id}: province ${action.provinceId} ` +
+        `(region=${action.regionId})`,
+      );
+    } else {
+      console.log(
+        `Queued ${queued.actionType} ${queued.id}: BARRACKS in province ${action.provinceId} ` +
+        `(region=${action.regionId}, slot ${action.projectedBuildingCountBefore + 1}/${action.buildingCap})`,
+      );
+    }
   }
 
   console.log(`Done. Queued ${queuedCount} action(s).`);

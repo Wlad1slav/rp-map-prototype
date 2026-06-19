@@ -5,6 +5,10 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { JwtRefreshAuthGuard } from './guards/jwt-refresh-auth.guard';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import {
+  isSimulationLogin,
+  writeSimulationControlState,
+} from '../utils/simulation-control';
 
 @Controller('auth')
 export class AuthController {
@@ -34,10 +38,16 @@ export class AuthController {
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     });
 
-    return {
+    const body = {
       user: result.user,
       message: 'Login successful',
     };
+
+    if (isSimulationLogin(result.user.login)) {
+      writeSimulationControlState(true, 'simulation user login', result.user.login);
+    }
+
+    return body;
   }
 
   @UseGuards(JwtRefreshAuthGuard)
@@ -70,6 +80,7 @@ export class AuthController {
   async logout(@Res({ passthrough: true }) response: Response) {
     response.clearCookie('access_token');
     response.clearCookie('refresh_token');
+    writeSimulationControlState(false, 'logout');
 
     return {
       message: 'Logout successful',

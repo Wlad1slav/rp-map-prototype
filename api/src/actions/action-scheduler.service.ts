@@ -23,6 +23,7 @@ import {
   armyTotalTroops,
   computeBuildModifier,
 } from './combat-calculator';
+import { readSimulationControlState } from '../utils/simulation-control';
 import * as os from 'os';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -89,10 +90,22 @@ export class ActionSchedulerService {
     if (process.env.DISABLE_FAST_ACTION_CRON === 'true') {
       return false;
     }
+    if (this.isClassBalanceSimulationActive()) {
+      return false;
+    }
     return process.env.NODE_ENV !== 'production';
   }
 
+  private isClassBalanceSimulationActive(): boolean {
+    return process.env.NODE_ENV !== 'production' && readSimulationControlState().active;
+  }
+
   private async executeScheduledActions(timetable: string): Promise<void> {
+    if (this.isClassBalanceSimulationActive()) {
+      this.logger.warn(`Skipping ${timetable} action execution while class balance simulation is active`);
+      return;
+    }
+
     const lockKey = `action-execution-${timetable}`;
 
     // Try to acquire lock

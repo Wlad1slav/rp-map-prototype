@@ -29,7 +29,8 @@
     "reset:game:prod": "node dist/scripts/reset-game-data.js",
     "fix:neighbors": "ts-node src/scripts/fix-province-neighbors.ts",
     "fix:neighbors:prod": "node dist/scripts/fix-province-neighbors.js",
-    "balance:report": "ts-node --transpile-only src/scripts/balance-report.ts"
+    "balance:report": "ts-node --transpile-only src/scripts/balance-report.ts",
+    "simulate:class-balance": "ts-node src/scripts/class-balance-simulation.ts"
   },
   "dependencies": {
     "@nestjs/common": "^10.0.0",

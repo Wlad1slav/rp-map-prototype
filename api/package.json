@@ -31,7 +31,9 @@
     "fix:neighbors:prod": "node dist/scripts/fix-province-neighbors.js",
     "balance:report": "ts-node --transpile-only src/scripts/balance-report.ts",
     "buildout:ideal": "ts-node --transpile-only src/scripts/ideal-buildout.ts",
-    "buildout:ideal:prod": "node dist/scripts/ideal-buildout.js"
+    "buildout:ideal:prod": "node dist/scripts/ideal-buildout.js",
+    "buildout:barracks": "ts-node --transpile-only src/scripts/barracks-buildout.ts",
+    "buildout:barracks:prod": "node dist/scripts/barracks-buildout.js"
   },
   "dependencies": {
     "@nestjs/common": "^10.0.0",

@@ -3,10 +3,9 @@ import { selectSelectedProvince, updateProvinceById } from "../store/slices/prov
 import { setUser } from "../store/slices/userSlice.ts";
 import type { RootState } from "../store/store.ts";
 import { Button } from "@mui/material";
-import { useMutation, useQuery } from "../hooks/useApi.ts";
+import { useMutation } from "../hooks/useApi.ts";
 import { provincesApi } from "../api/provinces.ts";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { buildingsApi } from "../api/buildings.ts";
+import { useEffect, useMemo, useState } from "react";
 import { ActionType, Army, Building, ProvinceBuilding } from "../types.ts";
 import { actionsApi } from "../api/actions.ts";
 import { addAction, removeActionById } from "../store/slices/actionsSlice.ts";
@@ -31,6 +30,7 @@ export const SelectedProvinceHover = ({ onSelectArmy, onCreateArmy, selectedArmy
   const techs = useAppSelector((state: RootState) => state.techs.techs);
   const armies = useAppSelector((state: RootState) => state.armies.armies);
   const provinces = useAppSelector((state: RootState) => state.provinces.provinces);
+  const buildingTemplates = useAppSelector((state: RootState) => state.buildings.buildings);
   const { mutate } = useMutation(provincesApi.setupUser);
 
   // Owner provinces from the provinces slice. The /users endpoint does not
@@ -51,14 +51,9 @@ export const SelectedProvinceHover = ({ onSelectArmy, onCreateArmy, selectedArmy
   const [cancelPendingTarget, setCancelPendingTarget] = useState<{ id: string; type: string } | null>(null);
   const [isCancelling, setIsCancelling] = useState(false);
 
-  const fetchBuildings = useCallback(() => buildingsApi.getAll(), []);
-  const { data: buildings, loading } = useQuery(fetchBuildings, []);
-
   useEffect(() => {
-    if (buildings) {
-      setBuildingsState(buildings.filter(b => b.buildable));
-    }
-  }, [buildings]);
+    setBuildingsState(buildingTemplates.filter(b => b.buildable));
+  }, [buildingTemplates]);
 
   useEffect(() => {
     setIsOpenBuildMenu(false);
@@ -306,7 +301,7 @@ export const SelectedProvinceHover = ({ onSelectArmy, onCreateArmy, selectedArmy
 
   const pendingResourceUsage = useMemo(() => {
     const used: Record<string, number> = {};
-    const templateById = new Map((buildings ?? []).map(b => [b.id, b]));
+    const templateById = new Map(buildingTemplates.map(b => [b.id, b]));
     for (const action of actions) {
       if (action.actionType !== ActionType.BUILD) continue;
       const bid = action.actionData?.building_id ?? action.actionData?.buildingId;
@@ -316,7 +311,7 @@ export const SelectedProvinceHover = ({ onSelectArmy, onCreateArmy, selectedArmy
       }
     }
     return used;
-  }, [actions, buildings]);
+  }, [actions, buildingTemplates]);
 
   const pendingCreateArmyActions = useMemo(() => {
     if (!selectedProvince) return [];
@@ -390,15 +385,20 @@ export const SelectedProvinceHover = ({ onSelectArmy, onCreateArmy, selectedArmy
               <div className="flex flex-col gap-1 mt-1">
                 <h3 className="text-xs font-bold uppercase text-gray-600 tracking-wide">Armies</h3>
                 {enemyArmies.map((army) => (
-                  <div
+                  <button
                     key={army.id}
-                    className="w-[93%] text-xs px-2 py-1.5 rounded border border-red-300 bg-red-50 flex items-center justify-between"
+                    className={`w-full text-left text-xs px-2 py-1.5 rounded border flex items-center justify-between transition-colors ${
+                      selectedArmyId === army.id
+                        ? 'bg-blue-200 border-blue-500'
+                        : 'border-red-300 bg-red-50 hover:bg-red-100'
+                    }`}
+                    onClick={() => onSelectArmy?.(selectedArmyId === army.id ? null : army.id)}
                   >
                     <span className="font-medium truncate">⚔ {army.name ?? 'Unknown Army'}</span>
                     {army.totalTroops != null && (
                       <span className="font-bold tabular-nums ml-2 shrink-0">{army.totalTroops}</span>
                     )}
-                  </div>
+                  </button>
                 ))}
               </div>
             );
@@ -548,7 +548,7 @@ export const SelectedProvinceHover = ({ onSelectArmy, onCreateArmy, selectedArmy
       <BuildMenuModal
         open={isOpenBuildMenu}
         onClose={() => setIsOpenBuildMenu(false)}
-        loading={loading}
+        loading={buildingTemplates.length === 0}
         buildings={directlyBuildableBuildings}
         provinceResourceType={selectedProvince.resourceType}
         userMoney={user.money}

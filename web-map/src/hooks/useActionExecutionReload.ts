@@ -4,10 +4,15 @@ const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
 
 /**
  * Subscribes to the BE execution-stream SSE endpoint.
- * When a batch finishes after processing was observed, reloads the page so map/actions data is fresh.
+ * When a batch finishes after processing was observed, refreshes dynamic data without a full page reload.
  */
-export function useActionExecutionReload(): void {
+export function useActionExecutionReload(onExecutionComplete?: () => void | Promise<void>): void {
   const sawProcessingRef = useRef(false);
+  const onExecutionCompleteRef = useRef(onExecutionComplete);
+
+  useEffect(() => {
+    onExecutionCompleteRef.current = onExecutionComplete;
+  }, [onExecutionComplete]);
 
   useEffect(() => {
     const es = new EventSource(`${apiBaseUrl}/actions/execution-stream`);
@@ -18,7 +23,8 @@ export function useActionExecutionReload(): void {
         if (data.processing) {
           sawProcessingRef.current = true;
         } else if (sawProcessingRef.current) {
-          window.location.reload();
+          sawProcessingRef.current = false;
+          void onExecutionCompleteRef.current?.();
         }
       } catch {
         /* ignore malformed messages */

@@ -11,6 +11,7 @@ import { ActionsModule } from './actions/actions.module';
 import { TechsModule } from './techs/techs.module';
 import { ArmiesModule } from './armies/armies.module';
 import { AdminModule } from './admin/admin.module';
+import { ObserverModule } from './observer/observer.module';
 import { Province } from './provinces/entities/province.entity';
 import { User } from './users/entities/user.entity';
 import { Building } from './buildings/entities/building.entity';
@@ -49,6 +50,7 @@ import { TroopType } from './armies/entities/troop-type.entity';
     TechsModule,
     ArmiesModule,
     AdminModule,
+    ObserverModule,
   ],
   controllers: [AppController],
   providers: [AppService],

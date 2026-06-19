@@ -1,0 +1,12 @@
+import { Controller, Get } from '@nestjs/common';
+import { ObserverService } from './observer.service';
+
+@Controller('observer')
+export class ObserverController {
+  constructor(private readonly observerService: ObserverService) {}
+
+  @Get('snapshot')
+  getSnapshot() {
+    return this.observerService.getSnapshot();
+  }
+}

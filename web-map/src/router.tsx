@@ -4,6 +4,7 @@ import { LoginPage } from "./pages/auth/login/LoginPage.tsx";
 import { RegisterPage } from './pages/auth/register/RegisterPage.tsx';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { GamePage } from "./pages/game";
+import { ObserverPage } from './pages/game/ObserverPage';
 
 export const router = createBrowserRouter([
   {
@@ -17,6 +18,16 @@ export const router = createBrowserRouter([
             <GamePage />
           </ProtectedRoute>
         ),
+      },
+    ],
+  },
+  {
+    path: '/observer',
+    element: <App />,
+    children: [
+      {
+        index: true,
+        element: <ObserverPage />,
       },
     ],
   },

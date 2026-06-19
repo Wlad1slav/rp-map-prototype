@@ -37,14 +37,13 @@ export const GamePage: React.FC = () => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const { user: authUser } = useAuth();
   const dispatch = useAppDispatch();
-  useActionExecutionReload();
   const [openIsNewModal, setOpenIsNewModal] = useState(false);
 
   const userId = authUser?.id || "";
   const fetchUser = useCallback(() => usersApi.getOne(userId), [userId]);
-  const { data: userData } = useQuery(fetchUser);
+  const { data: userData, refetch: refetchUser } = useQuery(fetchUser);
   const fetchOtherUsers = useCallback(() => usersApi.getAll(), []);
-  const { data: otherUsersData } = useQuery(fetchOtherUsers);
+  const { data: otherUsersData, refetch: refetchOtherUsers } = useQuery(fetchOtherUsers);
   // Fetch static layout (localStorage-cached) and dynamic state in parallel.
   // Layout data never changes after map import; state changes only at turn end.
   // For new users the cache is always bypassed so they receive the latest layout.
@@ -56,17 +55,29 @@ export const GamePage: React.FC = () => {
     const stateById = Object.fromEntries(state.map(s => [s.id, s]));
     return layout.map(l => ({ ...l, ...(stateById[l.id] ?? {}) }));
   }, [userData?.isNew]);
-  const { data: provinces, loading, error } = useQuery(fetchProvinces, []);
+  const { data: provinces, loading, error, refetch: refetchProvinces } = useQuery(fetchProvinces, []);
   const fetchUserActions = useCallback(() => actionsApi.getUserActions(), []);
-  const { data: actions } = useQuery(fetchUserActions, []);
+  const { data: actions, refetch: refetchActions } = useQuery(fetchUserActions, []);
   const fetchBuildings = useCallback(() => buildingsApi.getAll(), []);
   const { data: buildingsData } = useQuery(fetchBuildings, []);
   const fetchTechs = useCallback(() => techsApi.getAll(), []);
   const { data: techsData } = useQuery(fetchTechs, []);
   const fetchArmies = useCallback(() => armiesApi.getUserArmies(), []);
-  const { data: armiesData } = useQuery(fetchArmies, []);
+  const { data: armiesData, refetch: refetchArmies } = useQuery(fetchArmies, []);
   const fetchTroopTypes = useCallback(() => armiesApi.getTroopTypes(), []);
   const { data: troopTypesData } = useQuery(fetchTroopTypes, []);
+
+  const refreshDynamicData = useCallback(async () => {
+    await Promise.allSettled([
+      refetchUser(),
+      refetchOtherUsers(),
+      refetchProvinces(),
+      refetchActions(),
+      refetchArmies(),
+    ]);
+  }, [refetchUser, refetchOtherUsers, refetchProvinces, refetchActions, refetchArmies]);
+
+  useActionExecutionReload(refreshDynamicData);
 
   useEffect(() => {
     if (!userData) return;

@@ -35,7 +35,9 @@
     "report:countries": "ts-node --transpile-only src/scripts/country-potential-report.ts",
     "report:countries:prod": "node dist/scripts/country-potential-report.js",
     "buildout:barracks": "ts-node --transpile-only src/scripts/barracks-buildout.ts",
-    "buildout:barracks:prod": "node dist/scripts/barracks-buildout.js"
+    "buildout:barracks:prod": "node dist/scripts/barracks-buildout.js",
+    "rebuild:grain-markets": "ts-node --transpile-only src/scripts/rebuild-grain-markets-to-gardens.ts",
+    "rebuild:grain-markets:prod": "node dist/scripts/rebuild-grain-markets-to-gardens.js"
   },
   "dependencies": {
     "@nestjs/common": "^10.0.0",

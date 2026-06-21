@@ -32,6 +32,8 @@
     "balance:report": "ts-node --transpile-only src/scripts/balance-report.ts",
     "buildout:ideal": "ts-node --transpile-only src/scripts/ideal-buildout.ts",
     "buildout:ideal:prod": "node dist/scripts/ideal-buildout.js",
+    "report:countries": "ts-node --transpile-only src/scripts/country-potential-report.ts",
+    "report:countries:prod": "node dist/scripts/country-potential-report.js",
     "buildout:barracks": "ts-node --transpile-only src/scripts/barracks-buildout.ts",
     "buildout:barracks:prod": "node dist/scripts/barracks-buildout.js"
   },

@@ -37,7 +37,9 @@
     "buildout:barracks": "ts-node --transpile-only src/scripts/barracks-buildout.ts",
     "buildout:barracks:prod": "node dist/scripts/barracks-buildout.js",
     "rebuild:grain-markets": "ts-node --transpile-only src/scripts/rebuild-grain-markets-to-gardens.ts",
-    "rebuild:grain-markets:prod": "node dist/scripts/rebuild-grain-markets-to-gardens.js"
+    "rebuild:grain-markets:prod": "node dist/scripts/rebuild-grain-markets-to-gardens.js",
+    "rebuild:wood-forestry": "ts-node --transpile-only src/scripts/rebuild-wood-markets-bazaars-to-forestry.ts",
+    "rebuild:wood-forestry:prod": "node dist/scripts/rebuild-wood-markets-bazaars-to-forestry.js"
   },
   "dependencies": {
     "@nestjs/common": "^10.0.0",

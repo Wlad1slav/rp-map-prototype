@@ -9,7 +9,9 @@
     "db:local:stop": "docker compose -f docker-compose.yml -f docker-compose.local-db.yml stop db",
     "seed:test-countries": "npm --prefix api run seed:test-countries",
     "buildout:barracks": "npm --prefix api run buildout:barracks -- --",
-    "report:countries": "npm --prefix api run report:countries -- --"
+    "report:countries": "npm --prefix api run report:countries -- --",
+    "rebuild:grain-markets": "npm --prefix api run rebuild:grain-markets -- --",
+    "rebuild:wood-forestry": "npm --prefix api run rebuild:wood-forestry -- --"
   },
   "workspaces": [
     "web-map",
